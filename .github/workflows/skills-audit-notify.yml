@@ -1,0 +1,44 @@
+name: skills.sh Audit Notify
+
+# Polls the skills.sh audit API and posts a GitHub issue comment mentioning
+# the repo owner whenever a new Snyk, Socket, or Gen Agent Trust Hub scan lands.
+
+on:
+  schedule:
+    - cron: "17 */3 * * *"
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/skills-audit-notify.yml"
+      - "scripts/check-skills-audit.mjs"
+
+concurrency:
+  group: skills-audit-notify
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  check-audit:
+    name: Check skills.sh security audits
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Check skills.sh audits and notify on new scans
+        run: node scripts/check-skills-audit.mjs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          SKILLS_AUDIT_NOTIFY_USER: ${{ github.repository_owner }}
