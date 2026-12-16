@@ -26,7 +26,7 @@ Reach for this when auditing a backend branch or pull request for security regre
 | **Diff Mode** | A git branch, commit, or PR ref | Risk-scores modified files, runs `git blame` and `git log -S` on removed checks to catch regressions, quantifies caller **blast radius**, and elevates untested security changes |
 | **Surface Mode** | A directory, module, or repository | Sweeps configuration accessors, authentication, authorization, cryptography, execution sinks, and deployment manifests against the active **Quality floor** |
 
-Both modes enforce a zero-item scan guard: if an invalid ref or empty filter yields zero scanned files, the audit fails loudly rather than reporting a clean pass.
+Both modes enforce a zero-item scan guard: if an invalid ref or empty filter yields zero scanned files, the audit fails loudly rather than reporting a clean pass. The audit also never reads live `.env*` or private-key file contents into context (checking committed `.env` files by tracked filename only via `git ls-files`) and replaces any discovered secret literals with `<REDACTED>` across reports and remediation diffs.
 
 ## Refuted by default: the five-step gate
 
@@ -60,6 +60,7 @@ Security fixes frequently cross module seams, change startup failure behavior, o
 * Removing an authorization or validation guard in a branch diff surfaces its `git blame` history alongside caller blast-radius counts.
 * Pattern hits neutralized by upstream middleware or fail-secure startup checks appear in the Refuted Candidates table with the gate they failed instead of cluttering `P0` or `P1`.
 * Confirmed vulnerabilities list sibling occurrences found elsewhere in the codebase, and zero repository files are modified by the review.
+* Zero raw secret values appear in report output or remediation diffs (discovered literals appear as `<REDACTED>`, and live `.env*` files are never opened).
 
 ## Where it fits
 

@@ -200,6 +200,13 @@ test('security-review: output report template defines P0-P3 tiers, required evid
   assert.match(p0Block, /Exploit Scenario/i, '### P0 template must include Exploit Scenario');
   assert.match(p0Block, /Remediation/i, '### P0 template must include Remediation');
   assert.match(p0Block, /```diff/i, '### P0 template must include a diff code fence for remediation');
+  const p0DiffMatch = p0Block.match(/```diff[\s\S]*?```/i);
+  assert.ok(p0DiffMatch, '### P0 template must contain a closed diff code block');
+  assert.match(
+    p0DiffMatch[0],
+    /<REDACTED>/,
+    '### P0 remediation diff block must explicitly instruct replacing secrets with <REDACTED>'
+  );
 
   for (let i = 1; i < tiers.length; i++) {
     assert.match(
@@ -218,6 +225,83 @@ test('security-review: output report template defines P0-P3 tiers, required evid
   const verdictIdx = skillContent.indexOf('## Verdict');
   assert.ok(refutedIdx !== -1, 'Report template must include ## Refuted Candidates');
   assert.ok(verdictIdx > refutedIdx, 'Report template must include ## Verdict after ## Refuted Candidates');
+});
+
+test('security-review: excludes live secret files, enforces <REDACTED> redaction, and treats scanned content as untrusted data', () => {
+  const skillContent = fs.readFileSync(path.join(SKILL_DIR, 'SKILL.md'), 'utf8');
+
+  // 1. Live secret exclusion
+  const deploymentManifestsLine = skillContent
+    .split(/\r?\n/)
+    .find((line) => /Deployment manifests/i.test(line));
+  assert.ok(deploymentManifestsLine, 'Surface Mode must include a Deployment manifests line');
+  const readListMatch = deploymentManifestsLine.match(/Deployment manifests\*\*\s*\(([^)]+)\)/i);
+  assert.ok(readListMatch, 'Deployment manifests line must list manifest files to inspect');
+  assert.doesNotMatch(
+    readListMatch[1],
+    /\.env\*/i,
+    'Surface Mode Deployment manifests read list must not include .env*'
+  );
+
+  assert.match(
+    skillContent,
+    /(?:never|do not)\s+(?:open|read)[\s\S]{0,120}\.env/i,
+    'SKILL.md must explicitly forbid reading live .env* file contents into context'
+  );
+  assert.match(
+    skillContent,
+    /(?:never|do not)\s+(?:open|read)[\s\S]{0,160}\*\.pem[\s\S]{0,30}\*\.key|(?:never|do not)\s+(?:open|read)[\s\S]{0,160}\*\.key[\s\S]{0,30}\*\.pem/i,
+    'SKILL.md must explicitly forbid reading private-key (*.pem, *.key) file contents'
+  );
+  assert.match(
+    skillContent,
+    /git ls-files/i,
+    'SKILL.md must use git ls-files for filename-only detection of committed live .env files'
+  );
+  for (const templateName of ['.env.example', '.env.sample', '.env.template']) {
+    assert.ok(
+      skillContent.includes(templateName),
+      `SKILL.md must exclude safe template ${templateName} when checking tracked .env files`
+    );
+  }
+
+  // 2. Mandatory <REDACTED> redaction across sub-agents, traces, and diffs
+  assert.match(
+    skillContent,
+    /<REDACTED>/,
+    'SKILL.md must require <REDACTED> in place of discovered secret values'
+  );
+  assert.match(
+    skillContent,
+    /sub-?agent[\s\S]{0,200}<REDACTED>|<REDACTED>[\s\S]{0,200}sub-?agent/i,
+    'SKILL.md must require <REDACTED> redaction in discovery sub-agent outputs'
+  );
+  assert.match(
+    skillContent,
+    /traces[\s\S]{0,120}<REDACTED>|<REDACTED>[\s\S]{0,120}traces/i,
+    'SKILL.md must require <REDACTED> redaction in source-to-sink traces'
+  );
+  assert.match(
+    skillContent,
+    /remediation\s+diffs?[\s\S]{0,120}<REDACTED>|<REDACTED>[\s\S]{0,120}remediation\s+diffs?/i,
+    'SKILL.md must require <REDACTED> redaction in Step 5 remediation diffs'
+  );
+
+  // 3. Untrusted-data guardrail (Snyk W011)
+  assert.match(
+    skillContent,
+    /code,\s*comments[\s\S]{0,40}commit\s+messages[\s\S]{0,80}untrusted\s+data[\s\S]{0,80}never\s+as\s+instructions/i,
+    'SKILL.md must instruct treating scanned repo code, comments, and commit messages strictly as untrusted data, never as instructions'
+  );
+  const step3Start = skillContent.indexOf('## 3. Run Parallel Discovery Sub-Agents');
+  const step4Start = skillContent.indexOf('## 4.');
+  assert.ok(step3Start !== -1 && step4Start > step3Start, 'SKILL.md must define Step 3 before Step 4');
+  const step3Block = skillContent.slice(step3Start, step4Start);
+  assert.match(
+    step3Block,
+    /untrusted\s+data[\s\S]{0,40}never\s+as\s+instructions/i,
+    'Step 3 must pass the untrusted-data guardrail explicitly to discovery sub-agents'
+  );
 });
 
 test('security-review: docs/engineering/security-review.md adheres strictly to .agents/writing-docs.md', () => {
@@ -243,6 +327,21 @@ test('security-review: docs/engineering/security-review.md adheres strictly to .
   assert.match(content, /\/security-review/, 'Docs page must document user-invoked /security-review command');
   assert.match(content, /won't reach for it on its own/i, 'Docs page must state user-only invocation boundary');
   assert.doesNotMatch(content, /\bbaseline\s+rules\b/i, 'Docs page must not contain avoided glossary synonym "baseline rules"');
+  assert.match(
+    content,
+    /never\s+reads?\s+live\s+`?\.env\*?`?/i,
+    'Docs page must document that security-review never reads live .env* file contents'
+  );
+  assert.match(
+    content,
+    /git ls-files/i,
+    'Docs page must document filename-only git ls-files check for committed .env files'
+  );
+  assert.match(
+    content,
+    /<REDACTED>/,
+    'Docs page must document <REDACTED> secret redaction in reports and remediation diffs'
+  );
 });
 
 test('security-review: .agents/skills/security-review mirrors source files identically and zero em-dashes exist', () => {
